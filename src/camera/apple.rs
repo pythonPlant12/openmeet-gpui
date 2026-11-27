@@ -1,10 +1,17 @@
-//! Camera capture with AVFoundation.
+//! Camera capture with AVFoundation, shared by macOS and iOS.
 //!
-//! The capture output delivers `CVPixelBuffer`s in the bi-planar full-range 4:2:0 format that GPUI's Metal
-//! renderer samples directly, so a frame reaches the screen with no CPU copy and no texture upload. The session
-//! mirrors the picture, like a selfie view, so no per-frame work is needed for that either.
+//! The session mirrors the picture like a selfie view, and on iOS turns it upright, so no per-frame work is needed
+//! for either. How a frame reaches the screen differs per platform, because each takes its most direct path:
+//!
+//! - macOS: the output delivers bi-planar full-range 4:2:0 `CVPixelBuffer`s, which GPUI's Metal renderer samples
+//!   directly through `surface()`. No CPU copy and no texture upload.
+//! - iOS: the mobile renderer cannot draw `surface()`, and the platform's own preview view would sit under GPUI's
+//!   opaque layer. So the output delivers BGRA, and the capture queue copies each frame into a `RenderImage` that
+//!   `img()` draws. That costs one copy and one texture upload per frame, all off the UI thread except the upload.
 
 use std::future::Future;
+#[cfg(target_os = "ios")]
+use std::sync::Arc;
 
 use anyhow::{Context as _, anyhow};
 use block2::RcBlock;
@@ -19,24 +26,82 @@ use objc2_av_foundation::{
 };
 use objc2_core_foundation::{CFRetained, CFString};
 use objc2_core_media::CMSampleBuffer;
-use objc2_core_video::{
-    CVPixelBuffer, kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
-};
+#[cfg(target_os = "macos")]
+use objc2_core_video::kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+use objc2_core_video::{CVPixelBuffer, kCVPixelBufferPixelFormatTypeKey};
 use objc2_foundation::{NSDictionary, NSNumber, NSString};
 
 use super::FrameSlot;
 
 /// One camera frame, ready for GPUI's `surface()` element.
+#[cfg(target_os = "macos")]
 #[derive(Clone)]
 pub struct VideoFrame(CFRetained<CVPixelBuffer>);
 
 // SAFETY: a `CVPixelBuffer` is a reference-counted CoreFoundation object. Retain and release are thread-safe, and
 // nothing here writes to the buffer after capture hands it over, so moving the handle between threads is sound.
+#[cfg(target_os = "macos")]
 unsafe impl Send for VideoFrame {}
 
+#[cfg(target_os = "macos")]
 impl VideoFrame {
+    fn capture(buffer: CFRetained<CVPixelBuffer>) -> Option<Self> {
+        Some(Self(buffer))
+    }
+
     pub fn pixel_buffer(&self) -> CFRetained<CVPixelBuffer> {
         self.0.clone()
+    }
+
+    /// Nothing to release: the renderer samples the buffer, and dropping the handle returns it to the pool.
+    pub fn release(self, _cx: &mut gpui_kit::App) {}
+}
+
+/// One camera frame as a decoded image, ready for GPUI's `img()` element.
+#[cfg(target_os = "ios")]
+#[derive(Clone)]
+pub struct VideoFrame(Arc<gpui_kit::RenderImage>);
+
+#[cfg(target_os = "ios")]
+impl VideoFrame {
+    /// Copies the BGRA buffer row by row (rows may be padded) into a `RenderImage`, which stores BGRA too.
+    fn capture(buffer: CFRetained<CVPixelBuffer>) -> Option<Self> {
+        use objc2_core_video::{
+            CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight,
+            CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
+            CVPixelBufferUnlockBaseAddress,
+        };
+
+        let width = CVPixelBufferGetWidth(&buffer);
+        let height = CVPixelBufferGetHeight(&buffer);
+        let stride = CVPixelBufferGetBytesPerRow(&buffer);
+        let row = width * 4;
+        let mut bytes = Vec::with_capacity(row * height);
+        unsafe {
+            if CVPixelBufferLockBaseAddress(&buffer, CVPixelBufferLockFlags::ReadOnly) != 0 {
+                return None;
+            }
+            let base = CVPixelBufferGetBaseAddress(&buffer).cast::<u8>();
+            if !base.is_null() {
+                for y in 0..height {
+                    bytes.extend_from_slice(std::slice::from_raw_parts(base.add(y * stride), row));
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(&buffer, CVPixelBufferLockFlags::ReadOnly);
+        }
+        let image = image::RgbaImage::from_raw(width as u32, height as u32, bytes)?;
+        let frame = image::Frame::new(image);
+        Some(Self(Arc::new(gpui_kit::RenderImage::new(vec![frame]))))
+    }
+
+    pub fn image(&self) -> Arc<gpui_kit::RenderImage> {
+        self.0.clone()
+    }
+
+    /// Frees the frame's texture in the sprite atlas. Every replaced frame must come through here, or each one
+    /// stays in GPU memory.
+    pub fn release(self, cx: &mut gpui_kit::App) {
+        cx.drop_image(self.0, None);
     }
 }
 
@@ -87,8 +152,7 @@ impl Capture {
     pub fn start(slot: FrameSlot, wake: async_channel::Sender<()>) -> anyhow::Result<Self> {
         let media_type = unsafe { AVMediaTypeVideo }
             .ok_or_else(|| anyhow!("AVFoundation has no video media type"))?;
-        let device = unsafe { AVCaptureDevice::defaultDeviceWithMediaType(media_type) }
-            .ok_or_else(|| anyhow!("No camera found"))?;
+        let device = default_camera(media_type).ok_or_else(|| anyhow!("No camera found"))?;
         let input = unsafe { AVCaptureDeviceInput::deviceInputWithDevice_error(&device) }
             .map_err(|error| anyhow!("{}", error.localizedDescription()))
             .context("The camera could not be opened")?;
@@ -109,10 +173,8 @@ impl Capture {
             }
             session.addInput(&input);
 
-            // GPUI's Metal renderer only samples this format, and it is the camera's native one, so asking for it
-            // costs no conversion.
             let key: &NSString = cf_string_as_ns(kCVPixelBufferPixelFormatTypeKey);
-            let format = NSNumber::new_u32(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange);
+            let format = NSNumber::new_u32(PIXEL_FORMAT);
             let settings =
                 NSDictionary::<NSString, AnyObject>::from_slices(&[key], &[format.as_ref()]);
             output.setVideoSettings(Some(&settings));
@@ -128,11 +190,16 @@ impl Capture {
             }
             session.addOutput(&output);
 
-            if let Some(connection) = output.connectionWithMediaType(media_type)
-                && connection.isVideoMirroringSupported()
-            {
-                connection.setAutomaticallyAdjustsVideoMirroring(false);
-                connection.setVideoMirrored(true);
+            if let Some(connection) = output.connectionWithMediaType(media_type) {
+                if connection.isVideoMirroringSupported() {
+                    connection.setAutomaticallyAdjustsVideoMirroring(false);
+                    connection.setVideoMirrored(true);
+                }
+                // The sensor delivers landscape frames; the phone UI is portrait.
+                #[cfg(target_os = "ios")]
+                if connection.isVideoRotationAngleSupported(90.0) {
+                    connection.setVideoRotationAngle(90.0);
+                }
             }
             session.commitConfiguration();
         }
@@ -157,6 +224,37 @@ impl Drop for Capture {
         let session = self.session.clone();
         self.session_queue
             .exec_async(move || session.stop_running());
+    }
+}
+
+/// GPUI's macOS Metal renderer only samples this format through `surface()`, and it is the camera's native one, so
+/// asking for it costs no conversion.
+#[cfg(target_os = "macos")]
+const PIXEL_FORMAT: u32 = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+/// `RenderImage` stores BGRA, so asking the camera for it makes the per-frame copy a plain row copy.
+#[cfg(target_os = "ios")]
+const PIXEL_FORMAT: u32 = objc2_core_video::kCVPixelFormatType_32BGRA;
+
+#[cfg(target_os = "macos")]
+fn default_camera(
+    media_type: &objc2_av_foundation::AVMediaType,
+) -> Option<Retained<AVCaptureDevice>> {
+    unsafe { AVCaptureDevice::defaultDeviceWithMediaType(media_type) }
+}
+
+/// The front camera: a call shows the person holding the phone.
+#[cfg(target_os = "ios")]
+fn default_camera(
+    media_type: &objc2_av_foundation::AVMediaType,
+) -> Option<Retained<AVCaptureDevice>> {
+    use objc2_av_foundation::{AVCaptureDevicePosition, AVCaptureDeviceTypeBuiltInWideAngleCamera};
+    unsafe {
+        AVCaptureDevice::defaultDeviceWithDeviceType_mediaType_position(
+            AVCaptureDeviceTypeBuiltInWideAngleCamera,
+            Some(media_type),
+            AVCaptureDevicePosition::Front,
+        )
+        .or_else(|| AVCaptureDevice::defaultDeviceWithMediaType(media_type))
     }
 }
 
@@ -206,12 +304,20 @@ define_class!(
             sample_buffer: &CMSampleBuffer,
             _connection: &AVCaptureConnection,
         ) {
-            // Runs on the frame queue, once per captured frame: keep it to a swap and a wake-up.
-            let Some(image) = (unsafe { sample_buffer.image_buffer() }) else {
+            // Runs on the frame queue, once per captured frame: keep it to a conversion, a swap, and a wake-up.
+            let Some(frame) =
+                (unsafe { sample_buffer.image_buffer() }).and_then(VideoFrame::capture)
+            else {
                 return;
             };
             let ivars = self.ivars();
-            *ivars.slot.lock().expect("the frame slot is never poisoned") = Some(VideoFrame(image));
+            let replaced = ivars
+                .slot
+                .lock()
+                .expect("the frame slot is never poisoned")
+                .replace(frame);
+            // A frame the UI never took was never uploaded, so dropping it is enough.
+            drop(replaced);
             // A full channel already holds a wake-up for this frame's slot.
             let _ = ivars.wake.try_send(());
         }

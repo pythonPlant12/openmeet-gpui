@@ -115,7 +115,15 @@ fn video_element(frame: &crate::camera::VideoFrame) -> AnyElement {
         .into_any_element()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "ios")]
+fn video_element(frame: &crate::camera::VideoFrame) -> AnyElement {
+    img(frame.image())
+        .object_fit(ObjectFit::Cover)
+        .size_full()
+        .into_any_element()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 fn video_element(_frame: &crate::camera::VideoFrame) -> AnyElement {
     gpui_kit::Empty.into_any_element()
 }

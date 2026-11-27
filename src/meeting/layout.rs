@@ -50,6 +50,35 @@ pub fn grid(area: Bounds<Pixels>, count: usize, gap: Pixels) -> Vec<Bounds<Pixel
         .collect()
 }
 
+/// Returns one cell per tile for a portrait stage, such as a phone held upright: one column for up to two tiles,
+/// two columns beyond that, and the cells fill the stage instead of keeping 16:9. This is the web client's phone
+/// portrait grid (`selectCallLayout`), where a 16:9 tile would be a thin strip.
+pub fn portrait(area: Bounds<Pixels>, count: usize, gap: Pixels) -> Vec<Bounds<Pixels>> {
+    if count == 0 || area.size.width <= Pixels::ZERO || area.size.height <= Pixels::ZERO {
+        return Vec::new();
+    }
+    let columns = if count <= 2 { 1 } else { 2 };
+    let rows = count.div_ceil(columns);
+    let gap_px = f32::from(gap);
+    let width = (f32::from(area.size.width) - (columns - 1) as f32 * gap_px) / columns as f32;
+    let height = (f32::from(area.size.height) - (rows - 1) as f32 * gap_px) / rows as f32;
+    (0..count)
+        .map(|ix| {
+            let (row, column) = (ix / columns, ix % columns);
+            // An odd tile out in the last row spans both columns.
+            let spans = row == rows - 1 && count % columns == 1 && columns == 2;
+            let cell_width = if spans { width * 2. + gap_px } else { width };
+            Bounds::new(
+                point(
+                    area.origin.x + Pixels::from(column as f32 * (width + gap_px)),
+                    area.origin.y + Pixels::from(row as f32 * (height + gap_px)),
+                ),
+                size(Pixels::from(cell_width), Pixels::from(height)),
+            )
+        })
+        .collect()
+}
+
 /// Returns one cell per tile, in tile order, with the tile at `main_ix` on stage and everyone else in a strip
 /// along the bottom (the web's speaker layout, which pinning a tile selects).
 ///
@@ -193,6 +222,21 @@ mod tests {
             speaker(stage, 1, 0, px(12.), px(120.)),
             grid(stage, 1, px(12.))
         );
+    }
+
+    #[test]
+    fn a_portrait_stage_fills_with_one_or_two_columns() {
+        let stage = area(400., 800.);
+        let two = portrait(stage, 2, px(10.));
+        assert_eq!(two[0].size.width, px(400.));
+        assert_eq!(two[1].origin.y, px(405.));
+
+        let three = portrait(stage, 3, px(10.));
+        assert_eq!(three[0].size.width, px(195.));
+        assert_eq!(three[1].origin.x, px(205.));
+        // The odd tile out spans the full width.
+        assert_eq!(three[2].size.width, px(400.));
+        assert_eq!(three[2].bottom_right().y, px(800.));
     }
 
     #[test]

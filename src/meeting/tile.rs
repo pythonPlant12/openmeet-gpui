@@ -7,7 +7,6 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::transition;
 use gpui_kit::base::{StyledExt as _, h_flex};
-use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -173,26 +172,43 @@ impl RenderOnce for NameTag {
             .text_size(rems(0.8125))
             .font_semibold()
             .when(self.muted, |tag| {
-                tag.child(Icon::new(IconName::MicOff).size_4().flex_shrink_0())
+                tag.child(
+                    crate::assets::icon(IconName::MicOff)
+                        .size_4()
+                        .flex_shrink_0(),
+                )
             })
             .child(div().min_w_0().truncate().child(self.name))
             .when(self.speaking && !self.muted, |tag| {
-                // The scene advances this pulse on the GPU: no render pass runs while it beats.
-                tag.child(
-                    svg()
-                        .path(IconName::AudioLines.path())
-                        .size_4()
-                        .flex_shrink_0()
-                        .text_color(harbor.scrim_foreground)
-                        .with_timed_transformation(
-                            TimedTransformation::new(Duration::from_millis(1100))
-                                .from(Transformation::default())
-                                .to(Transformation::scale(size(1.0, 1.25)).with_alpha(0.6))
-                                .with_easing(Easing::Heartbeat),
-                        ),
-                )
+                tag.child(speaking_pulse(harbor.scrim_foreground))
             })
     }
+}
+
+/// The audio-lines icon beating while someone speaks. The scene advances it on the GPU, so no render pass runs
+/// while it beats.
+#[cfg(not(target_os = "ios"))]
+fn speaking_pulse(color: Hsla) -> impl IntoElement {
+    crate::assets::svg_asset(&IconName::AudioLines.path())
+        .size_4()
+        .flex_shrink_0()
+        .text_color(color)
+        .with_timed_transformation(
+            TimedTransformation::new(Duration::from_millis(1100))
+                .from(Transformation::default())
+                .to(Transformation::scale(size(1.0, 1.25)).with_alpha(0.6))
+                .with_easing(Easing::Heartbeat),
+        )
+}
+
+/// The mobile renderer has no GPU-timed sprite animation, and a render pass per beat is not worth it for a cue the
+/// speaking ring already gives, so the icon stays still.
+#[cfg(target_os = "ios")]
+fn speaking_pulse(color: Hsla) -> impl IntoElement {
+    crate::assets::svg_asset(&IconName::AudioLines.path())
+        .size_4()
+        .flex_shrink_0()
+        .text_color(color)
 }
 
 /// Three rings that grow and fade in turn while a participant connects (`LoadingRipple.vue`, size `lg`).
@@ -287,25 +303,53 @@ impl RenderOnce for Aurora {
                         .top(relative(top))
                         .w(relative(extent))
                         .h(relative(extent * 16. / 9.))
-                        .child(
-                            svg()
-                                .path(ORB)
-                                .size_full()
-                                .text_color(colors[shift])
-                                .with_timed_transformation(
-                                    TimedTransformation::new(Duration::from_secs_f32(period))
-                                        .from(
-                                            Transformation::scale(size(0.9, 0.9)).with_alpha(0.55),
-                                        )
-                                        .to(Transformation::translate(drift)
-                                            .with_scaling(size(1.15, 1.15))
-                                            .with_alpha(0.9))
-                                        .with_easing(Easing::EaseInOut)
-                                        .alternate()
-                                        .with_max_fps(60.),
-                                ),
-                        )
+                        .child(glow(
+                            (self.seed * 3 + ix as u64) as usize,
+                            colors[shift],
+                            Duration::from_secs_f32(period),
+                            drift,
+                        ))
                 },
             ))
     }
+}
+
+/// One drifting glow. The scene moves it on the GPU, so the tile never re-renders for it.
+#[cfg(not(target_os = "ios"))]
+fn glow(_id: usize, color: Hsla, period: Duration, drift: Point<Pixels>) -> impl IntoElement {
+    crate::assets::svg_asset(ORB)
+        .size_full()
+        .text_color(color)
+        .with_timed_transformation(
+            TimedTransformation::new(period)
+                .from(Transformation::scale(size(0.9, 0.9)).with_alpha(0.55))
+                .to(Transformation::translate(drift)
+                    .with_scaling(size(1.15, 1.15))
+                    .with_alpha(0.9))
+                .with_easing(Easing::EaseInOut)
+                .alternate()
+                .with_max_fps(60.),
+        )
+}
+
+/// The mobile renderer has no GPU-timed sprite animation, so the drift costs a render pass per frame. It is capped
+/// at 30 frames a second: slow drift looks the same, and the phone spends half the work.
+#[cfg(target_os = "ios")]
+fn glow(id: usize, color: Hsla, period: Duration, drift: Point<Pixels>) -> impl IntoElement {
+    crate::assets::svg_asset(ORB)
+        .size_full()
+        .text_color(color.opacity(0.75))
+        .with_animation(
+            ("glow", id),
+            Animation::new(period * 2).repeat().with_max_fps(30.),
+            move |orb, progress| {
+                // Out and back, like the desktop's alternating drift.
+                let there = ease_in_out(1.0 - (2.0 * progress - 1.0).abs());
+                let scale = 0.9 + 0.25 * there;
+                orb.with_transformation(
+                    Transformation::translate(point(drift.x * there, drift.y * there))
+                        .with_scaling(size(scale, scale)),
+                )
+            },
+        )
 }

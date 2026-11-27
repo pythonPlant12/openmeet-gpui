@@ -6,7 +6,7 @@ use gpui_kit::base::h_flex;
 use gpui_kit::component::button::{
     Button, ButtonCustomVariant, ButtonRounded, ButtonVariants as _,
 };
-use gpui_kit::component::{Icon, Sizable as _, Size};
+use gpui_kit::component::{Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -85,7 +85,7 @@ impl RenderOnce for CallButton {
         let rem = window.rem_size();
 
         Button::new(self.id)
-            .icon(Icon::new(self.icon))
+            .icon(crate::assets::icon(self.icon))
             .with_size(Size::Size(rem * 1.75))
             .custom(variant)
             .rounded(ButtonRounded::Size(rem * 1.2))

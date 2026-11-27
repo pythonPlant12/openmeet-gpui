@@ -7,6 +7,10 @@ use super::FrameSlot;
 #[derive(Clone)]
 pub struct VideoFrame;
 
+impl VideoFrame {
+    pub fn release(self, _cx: &mut gpui_kit::App) {}
+}
+
 pub fn request_access() -> impl Future<Output = bool> {
     ready(true)
 }

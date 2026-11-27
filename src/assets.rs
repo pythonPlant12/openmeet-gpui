@@ -3,7 +3,9 @@
 
 use std::borrow::Cow;
 
-use gpui_kit::{AssetSource, Result, SharedString};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::{AssetSource, Result, SharedString, Svg, svg};
 
 gpui_kit::assets::icon_assets!(
     MeetingIcons,
@@ -47,4 +49,35 @@ impl AssetSource for AppAssets {
         paths.dedup();
         Ok(paths)
     }
+}
+
+/// A named icon for GPUI Kit components.
+pub fn icon(name: IconName) -> Icon {
+    #[cfg(not(target_os = "ios"))]
+    {
+        Icon::new(name)
+    }
+    // The mobile platform starts GPUI without an asset source the app can set, so the icon carries its SVG.
+    #[cfg(target_os = "ios")]
+    {
+        let bytes = bytes(&name.path());
+        Icon::new(name).data(&bytes)
+    }
+}
+
+/// A single-color SVG by asset path, such as an icon's `IconName::path()` or [`ORB`].
+pub fn svg_asset(path: &str) -> Svg {
+    #[cfg(not(target_os = "ios"))]
+    {
+        svg().path(SharedString::from(path.to_owned()))
+    }
+    #[cfg(target_os = "ios")]
+    {
+        svg().data(&bytes(path))
+    }
+}
+
+#[cfg(target_os = "ios")]
+fn bytes(path: &str) -> Cow<'static, [u8]> {
+    AppAssets.load(path).ok().flatten().unwrap_or_default()
 }

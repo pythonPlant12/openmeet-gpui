@@ -5,14 +5,14 @@
 //! one wake-up, so a slow UI drops stale frames instead of queueing them. The feed notifies once per delivered
 //! frame. Only views that show video observe it.
 
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-use macos as platform;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod apple;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use apple as platform;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 mod unsupported;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 use unsupported as platform;
 
 use std::sync::{Arc, Mutex};
@@ -95,7 +95,9 @@ impl CameraFeed {
         // Dropping the capture stops the session; dropping the task ends the frame pump.
         self.capture = None;
         self._pump = None;
-        self.frame = None;
+        if let Some(frame) = self.frame.take() {
+            frame.release(cx);
+        }
         self.set_state(CameraState::Off, cx);
     }
 
@@ -121,7 +123,9 @@ impl CameraFeed {
                 };
                 if this
                     .update(cx, |feed, cx| {
-                        feed.frame = Some(frame);
+                        if let Some(shown) = feed.frame.replace(frame) {
+                            shown.release(cx);
+                        }
                         feed.state = CameraState::Live;
                         cx.notify();
                     })

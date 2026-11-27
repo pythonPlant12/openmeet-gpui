@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Presence, transition};
 use gpui_kit::base::{StyledExt as _, h_flex};
-use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -81,7 +80,10 @@ impl MeetingView {
             view.spawn_speaker_turns(cx),
             view.spawn_clock(cx),
         ];
-        view.schedule_hide(cx);
+        // Touch has no hover to bring hidden controls back, so they stay on phones.
+        if !gpui_kit::is_mobile() {
+            view.schedule_hide(cx);
+        }
         view
     }
 
@@ -137,7 +139,7 @@ impl MeetingView {
             self.controls_visible = true;
             cx.notify();
         }
-        if !self.hide_scheduled {
+        if !self.hide_scheduled && !gpui_kit::is_mobile() {
             self.schedule_hide(cx);
         }
     }
@@ -243,6 +245,8 @@ impl MeetingView {
             .and_then(|pinned| tiles.iter().position(|(id, _)| *id == pinned));
         let cells = match main_ix {
             Some(main_ix) => layout::speaker(area, tiles.len(), main_ix, gap, rem * 7.5),
+            // A tall stage, such as a phone held upright, fills its cells instead of keeping 16:9 tiles.
+            None if area.size.height > area.size.width => layout::portrait(area, tiles.len(), gap),
             None => layout::grid(area, tiles.len(), gap),
         };
 
@@ -319,7 +323,11 @@ impl MeetingView {
             .right_0()
             .h(rems(5.0))
             // Leave room for the window's traffic lights.
-            .pl(rems(5.5))
+            .pl(if gpui_kit::is_mobile() {
+                rems(1.25)
+            } else {
+                rems(5.5)
+            })
             .pr_5()
             .justify_between()
             .window_control_area(WindowControlArea::Drag)
@@ -332,7 +340,7 @@ impl MeetingView {
             )
             .child(
                 chip()
-                    .child(Icon::new(IconName::Users).size_4())
+                    .child(crate::assets::icon(IconName::Users).size_4())
                     .child(people.to_string()),
             )
     }
@@ -409,26 +417,29 @@ impl MeetingView {
                         ),
                     )
                 }))
-                .child(
-                    div().absolute().right_6().child(
-                        tray(cx).child(
-                            CallButton::new(
-                                "fullscreen",
-                                if fullscreen {
-                                    IconName::Minimize
-                                } else {
-                                    IconName::Maximize
-                                },
-                                if fullscreen {
-                                    "Exit full screen"
-                                } else {
-                                    "Full screen"
-                                },
-                            )
-                            .on_click(|_, window, _| window.toggle_fullscreen()),
+                // A phone app is always full screen.
+                .when(!gpui_kit::is_mobile(), |bar| {
+                    bar.child(
+                        div().absolute().right_6().child(
+                            tray(cx).child(
+                                CallButton::new(
+                                    "fullscreen",
+                                    if fullscreen {
+                                        IconName::Minimize
+                                    } else {
+                                        IconName::Maximize
+                                    },
+                                    if fullscreen {
+                                        "Exit full screen"
+                                    } else {
+                                        "Full screen"
+                                    },
+                                )
+                                .on_click(|_, window, _| window.toggle_fullscreen()),
+                            ),
                         ),
-                    ),
-                )
+                    )
+                })
         })
     }
 }
