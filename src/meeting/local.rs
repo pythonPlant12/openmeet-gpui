@@ -11,10 +11,10 @@ use crate::motion;
 use crate::theme::ActiveHarbor as _;
 
 use super::participant::LOCAL_ID;
-use super::tile::{LoadingRipple, NameTag, TileFrame};
+use super::tile::{LoadingRipple, NameTag, TileFrame, camera_video};
 
-/// This view re-renders on every camera frame, so it is the one view the stage does not cache: a cache entry
-/// that misses every frame is pure overhead. Its render is kept small for the same reason.
+/// This view re-renders on every camera frame, so the stage does not cache it: a cache entry that misses every
+/// frame is pure overhead. Its render is kept small for the same reason.
 pub struct LocalTile {
     feed: Entity<CameraFeed>,
     name: SharedString,
@@ -46,10 +46,7 @@ impl Render for LocalTile {
         let harbor = *cx.harbor();
         let feed = self.feed.read(cx);
         let state = feed.state().clone();
-        let video = match state {
-            CameraState::Live => feed.frame().map(video_element),
-            _ => None,
-        };
+        let video = feed.live_frame().map(camera_video);
         // `surface()` ignores element opacity, so the picture fades in from under a curtain in the tile color.
         let curtain = transition(
             "camera-curtain",
@@ -105,25 +102,4 @@ fn caption(state: &CameraState) -> SharedString {
         }
         CameraState::Failed(reason) => reason.clone(),
     }
-}
-
-#[cfg(target_os = "macos")]
-fn video_element(frame: &crate::camera::VideoFrame) -> AnyElement {
-    surface(frame.pixel_buffer())
-        .object_fit(ObjectFit::Cover)
-        .size_full()
-        .into_any_element()
-}
-
-#[cfg(target_os = "ios")]
-fn video_element(frame: &crate::camera::VideoFrame) -> AnyElement {
-    img(frame.image())
-        .object_fit(ObjectFit::Cover)
-        .size_full()
-        .into_any_element()
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
-fn video_element(_frame: &crate::camera::VideoFrame) -> AnyElement {
-    gpui_kit::Empty.into_any_element()
 }

@@ -35,8 +35,6 @@ pub struct HarborTheme {
     pub leave_hover: Hsla,
     pub leave_foreground: Hsla,
     pub muted_foreground: Hsla,
-    /// The stand-in "video" of a simulated participant: the live-call gradient stops (`--harbor-live-call-*`).
-    pub aurora: [Hsla; 3],
     /// The accent used by the connecting ripple (`text-harbor-accent`).
     pub ripple: Hsla,
 }
@@ -64,11 +62,6 @@ impl HarborTheme {
             leave_hover: rgb(0xa94332).into(),
             leave_foreground: rgb(0xffffff).into(),
             muted_foreground: rgb(0x96a3ab).into(),
-            aurora: [
-                rgb(0x7c3aed).into(),
-                rgb(0xe0335b).into(),
-                rgb(0xf5b82e).into(),
-            ],
             ripple: rgb(0xd1d7db).into(),
         }
     }

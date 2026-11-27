@@ -2,7 +2,6 @@
 //! owns the state builds them on each of its renders, and they keep nothing of their own except keyed motion.
 
 use std::f32::consts::PI;
-use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::transition;
@@ -10,7 +9,6 @@ use gpui_kit::base::{StyledExt as _, h_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::assets::ORB;
 use crate::motion;
 use crate::theme::ActiveHarbor as _;
 
@@ -194,7 +192,7 @@ fn speaking_pulse(color: Hsla) -> impl IntoElement {
         .flex_shrink_0()
         .text_color(color)
         .with_timed_transformation(
-            TimedTransformation::new(Duration::from_millis(1100))
+            TimedTransformation::new(std::time::Duration::from_millis(1100))
                 .from(Transformation::default())
                 .to(Transformation::scale(size(1.0, 1.25)).with_alpha(0.6))
                 .with_easing(Easing::Heartbeat),
@@ -259,97 +257,27 @@ impl RenderOnce for LoadingRipple {
     }
 }
 
-/// The stand-in video of a simulated participant: three soft glows in the live-call colors drifting over the
-/// tile.
+/// A camera frame filling its tile.
 ///
-/// Each glow is an SVG sprite with a timed transformation, so the GPU moves it on the existing scene. The tile
-/// never re-renders for it, which is why a cached tile stays clean while its picture moves.
-#[derive(IntoElement)]
-pub struct Aurora {
-    seed: u64,
-}
-
-impl Aurora {
-    pub fn new(seed: u64) -> Self {
-        Self { seed }
-    }
-}
-
-impl RenderOnce for Aurora {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = cx.harbor().aurora;
-        // (left, top, size) as fractions of the tile, and the drift period in seconds.
-        let glows = [
-            (0.05, -0.1, 0.75, 9.0),
-            (0.4, 0.25, 0.7, 11.0),
-            (0.15, 0.45, 0.6, 7.0),
-        ];
-        div()
-            .absolute()
-            .inset_0()
-            .children(glows.into_iter().enumerate().map(
-                move |(ix, (left, top, extent, period))| {
-                    let shift = (self.seed as usize + ix) % colors.len();
-                    let direction = if (self.seed + ix as u64).is_multiple_of(2) {
-                        1.0
-                    } else {
-                        -1.0
-                    };
-                    // A decorative drift: a fixed distance reads the same at any zoom.
-                    let drift = point(px(56. * direction), px(-36. * direction));
-                    div()
-                        .absolute()
-                        .left(relative(left))
-                        .top(relative(top))
-                        .w(relative(extent))
-                        .h(relative(extent * 16. / 9.))
-                        .child(glow(
-                            (self.seed * 3 + ix as u64) as usize,
-                            colors[shift],
-                            Duration::from_secs_f32(period),
-                            drift,
-                        ))
-                },
-            ))
-    }
-}
-
-/// One drifting glow. The scene moves it on the GPU, so the tile never re-renders for it.
-#[cfg(not(target_os = "ios"))]
-fn glow(_id: usize, color: Hsla, period: Duration, drift: Point<Pixels>) -> impl IntoElement {
-    crate::assets::svg_asset(ORB)
+/// On macOS every tile that shows the same frame paints the same `CVPixelBuffer`, so more tiles cost no copy. On
+/// iOS they share one `RenderImage`, which the atlas uploads once however many tiles draw it.
+#[cfg(target_os = "macos")]
+pub fn camera_video(frame: &crate::camera::VideoFrame) -> AnyElement {
+    surface(frame.pixel_buffer())
+        .object_fit(ObjectFit::Cover)
         .size_full()
-        .text_color(color)
-        .with_timed_transformation(
-            TimedTransformation::new(period)
-                .from(Transformation::scale(size(0.9, 0.9)).with_alpha(0.55))
-                .to(Transformation::translate(drift)
-                    .with_scaling(size(1.15, 1.15))
-                    .with_alpha(0.9))
-                .with_easing(Easing::EaseInOut)
-                .alternate()
-                .with_max_fps(60.),
-        )
+        .into_any_element()
 }
 
-/// The mobile renderer has no GPU-timed sprite animation, so the drift costs a render pass per frame. It is capped
-/// at 30 frames a second: slow drift looks the same, and the phone spends half the work.
 #[cfg(target_os = "ios")]
-fn glow(id: usize, color: Hsla, period: Duration, drift: Point<Pixels>) -> impl IntoElement {
-    crate::assets::svg_asset(ORB)
+pub fn camera_video(frame: &crate::camera::VideoFrame) -> AnyElement {
+    img(frame.image())
+        .object_fit(ObjectFit::Cover)
         .size_full()
-        .text_color(color.opacity(0.75))
-        .with_animation(
-            ("glow", id),
-            Animation::new(period * 2).repeat().with_max_fps(30.),
-            move |orb, progress| {
-                // Out and back, like the desktop's alternating drift.
-                let there = ease_in_out(1.0 - (2.0 * progress - 1.0).abs());
-                let scale = 0.9 + 0.25 * there;
-                orb.with_transformation(
-                    Transformation::translate(point(drift.x * there, drift.y * there))
-                        .with_scaling(size(scale, scale)),
-                )
-            },
-        )
+        .into_any_element()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub fn camera_video(_frame: &crate::camera::VideoFrame) -> AnyElement {
+    gpui_kit::Empty.into_any_element()
 }

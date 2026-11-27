@@ -6,7 +6,7 @@ use gpui_kit::base::h_flex;
 use gpui_kit::component::button::{
     Button, ButtonCustomVariant, ButtonRounded, ButtonVariants as _,
 };
-use gpui_kit::component::{Sizable as _, Size};
+use gpui_kit::component::{Disableable as _, Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -30,6 +30,8 @@ pub struct CallButton {
     icon: IconName,
     label: SharedString,
     tone: Tone,
+    labeled: bool,
+    disabled: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -40,8 +42,21 @@ impl CallButton {
             icon,
             label: label.into(),
             tone: Tone::Control,
+            labeled: false,
+            disabled: false,
             on_click: None,
         }
+    }
+
+    /// Shows the label next to the icon, for a command a touch screen cannot explain with a tooltip.
+    pub fn labeled(mut self) -> Self {
+        self.labeled = true;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     pub fn tone(mut self, tone: Tone) -> Self {
@@ -86,15 +101,21 @@ impl RenderOnce for CallButton {
 
         Button::new(self.id)
             .icon(crate::assets::icon(self.icon))
-            .with_size(Size::Size(rem * 1.75))
+            .with_size(Size::Size(rem * if self.labeled { 1.4 } else { 1.75 }))
             .custom(variant)
             .rounded(ButtonRounded::Size(rem * 1.2))
-            .tooltip(self.label.clone())
-            .accessibility_label(self.label)
+            .disabled(self.disabled)
+            .accessibility_label(self.label.clone())
             // A custom variant rests at a 20% tint of its color; call controls are solid like the web ones. The
             // instance fill sets the resting color, and the variant's hover and active states still apply on top.
             .bg(fill)
-            .size_12()
+            .map(|button| {
+                if self.labeled {
+                    button.label(self.label).h_12().px_4().gap_2()
+                } else {
+                    button.tooltip(self.label).size_12()
+                }
+            })
             .when(self.tone == Tone::Leave, |button| {
                 button.w(rems(3.75)).h(rems(3.625))
             })

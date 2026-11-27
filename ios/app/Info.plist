@@ -27,6 +27,12 @@
   <string>OpenMeet uses your camera to share video in meetings.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>OpenMeet uses your microphone to share audio in meetings.</string>
+  <!-- CallKit apps declare these: VoIP calls, and call audio while the app is in the background. -->
+  <key>UIBackgroundModes</key>
+  <array>
+    <string>audio</string>
+    <string>voip</string>
+  </array>
   <key>UILaunchScreen</key>
   <dict>
     <key>UIColorName</key>

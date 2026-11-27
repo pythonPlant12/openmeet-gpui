@@ -30,13 +30,13 @@ const NAMES: [&str; 7] = [
 
 pub const MAX_SIMULATED: usize = NAMES.len();
 
-/// The `ix`-th simulated participant (0-based). Every third one has the camera off, so both tile states show.
+/// The `ix`-th simulated participant (0-based). Every one shows the local camera, so each tile carries real video.
 pub fn simulated(ix: usize) -> Participant {
     Participant {
         id: ix as ParticipantId + 1,
         name: NAMES[ix % NAMES.len()].into(),
         muted: ix % 4 == 3,
-        camera: ix % 3 != 1,
+        camera: true,
         speaking: false,
     }
 }

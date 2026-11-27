@@ -58,8 +58,12 @@ impl CameraFeed {
         &self.state
     }
 
-    pub fn frame(&self) -> Option<&VideoFrame> {
-        self.frame.as_ref()
+    /// The newest frame, while the camera is live.
+    pub fn live_frame(&self) -> Option<&VideoFrame> {
+        match self.state {
+            CameraState::Live => self.frame.as_ref(),
+            _ => None,
+        }
     }
 
     pub fn is_on(&self) -> bool {

@@ -12,6 +12,7 @@ extern crate gpui_mobile;
 mod assets;
 #[path = "../../src/camera/mod.rs"]
 mod camera;
+mod incoming_call;
 #[path = "../../src/meeting/mod.rs"]
 mod meeting;
 #[path = "../../src/motion.rs"]
@@ -21,18 +22,25 @@ mod theme;
 
 use gpui_kit::*;
 
+use std::rc::Rc;
+
+use crate::incoming_call::CallKit;
 use crate::meeting::MeetingView;
+use crate::meeting::ring::Ringer;
 
 /// Registers the call screen as the root of GPUI's embedded iOS view. Call it on the main thread, before
 /// `gpui_ios_run_demo()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn gpui_ios_register_app() {
     let _ = log::set_logger(&NsLogLogger).map(|()| log::set_max_level(log::LevelFilter::Info));
-    std::panic::set_hook(Box::new(|info| nslog(&format!("OpenMeet GPUI panic: {info}"))));
+    std::panic::set_hook(Box::new(|info| {
+        nslog(&format!("OpenMeet GPUI panic: {info}"))
+    }));
 
     gpui_mobile::ios::ffi::set_app_callback(Box::new(|cx: &mut App| {
         gpui_kit::init(cx);
         theme::install(cx);
+        cx.set_global(Ringer(Rc::new(CallKit::new())));
         let opened = cx.open_window(WindowOptions::default(), |window, cx| {
             let view = cx.new(|cx| MeetingView::new(window, cx));
             cx.new(|cx| gpui_kit::component::Root::new(view, window, cx))
@@ -53,7 +61,12 @@ impl log::Log for NsLogLogger {
     }
 
     fn log(&self, record: &log::Record) {
-        nslog(&format!("[{}] {}: {}", record.level(), record.target(), record.args()));
+        nslog(&format!(
+            "[{}] {}: {}",
+            record.level(),
+            record.target(),
+            record.args()
+        ));
     }
 
     fn flush(&self) {}

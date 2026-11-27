@@ -5,6 +5,7 @@ mod layout;
 mod local;
 mod participant;
 mod remote;
+pub mod ring;
 mod tile;
 
 use std::time::{Duration, Instant};
@@ -23,6 +24,7 @@ use controls::{CallButton, Tone, tray};
 use local::LocalTile;
 use participant::{LOCAL_ID, MAX_SIMULATED, ParticipantId};
 use remote::RemoteTile;
+use ring::{CallOutcome, Ringer};
 
 const ROOM_NAME: &str = "Design sync";
 /// Simulated participants who are already in the room when you join, arriving one after another.
@@ -30,11 +32,14 @@ const INITIAL_GUESTS: usize = 3;
 const GUEST_ARRIVAL: Duration = Duration::from_millis(700);
 /// How often the simulated active speaker changes.
 const SPEAKER_TURN: Duration = Duration::from_millis(2800);
+/// How long "Ring me" waits before the call rings: time to lock the phone and see the call wake it.
+const RING_DELAY: Duration = Duration::from_secs(6);
 
 /// The call stage. It owns the roster and the call controls' state.
 ///
 /// Every camera frame dirties this view too, because GPUI redraws a notifying view's ancestors. So this render
-/// stays thin (positions and chrome), and each remote tile is a cached view that replays its last paint.
+/// stays thin: positions and chrome. The tiles all show video and change every frame, so none of them is a cached
+/// view; a cache that misses every frame only adds bookkeeping.
 pub struct MeetingView {
     feed: Entity<CameraFeed>,
     local: Entity<LocalTile>,
@@ -50,6 +55,9 @@ pub struct MeetingView {
     controls_visible: bool,
     last_activity: Instant,
     hide_scheduled: bool,
+    /// An incoming call is scheduled or ringing through the system call screen.
+    ringing: bool,
+    _ring: Option<Task<()>>,
     _hide_controls: Option<Task<()>>,
     _simulation: Vec<Task<()>>,
 }
@@ -72,6 +80,8 @@ impl MeetingView {
             controls_visible: true,
             last_activity: Instant::now(),
             hide_scheduled: false,
+            ringing: false,
+            _ring: None,
             _hide_controls: None,
             _simulation: Vec::new(),
         };
@@ -87,13 +97,39 @@ impl MeetingView {
         view
     }
 
+    /// Asks the system call screen to ring for the next guest. Answering it brings that guest into the call.
+    fn ring_me(&mut self, cx: &mut Context<Self>) {
+        let Some(Ringer(ringer)) = cx.try_global::<Ringer>().cloned() else {
+            return;
+        };
+        if self.ringing || self.joined >= MAX_SIMULATED {
+            return;
+        }
+        self.ringing = true;
+        cx.notify();
+
+        let outcome = ringer.ring(participant::simulated(self.joined).name, RING_DELAY);
+        self._ring = Some(cx.spawn(async move |this, cx| {
+            let outcome = outcome.recv().await.unwrap_or(CallOutcome::Failed);
+            let _ = this.update(cx, |view, cx| {
+                view.ringing = false;
+                if outcome == CallOutcome::Answered {
+                    view.add_guest(cx);
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     fn add_guest(&mut self, cx: &mut Context<Self>) {
         if self.joined >= MAX_SIMULATED {
             return;
         }
         let person = participant::simulated(self.joined);
         self.joined += 1;
-        self.remotes.push(cx.new(|cx| RemoteTile::new(person, cx)));
+        let feed = self.feed.clone();
+        self.remotes
+            .push(cx.new(|cx| RemoteTile::new(person, feed, cx)));
         cx.notify();
     }
 
@@ -232,12 +268,7 @@ impl MeetingView {
             vec![(LOCAL_ID, self.local.clone().into_any_element())];
         tiles.extend(self.remotes.iter().map(|tile| {
             let id = tile.read(cx).participant().id;
-            (
-                id,
-                tile.clone()
-                    .cached(StyleRefinement::default().size_full())
-                    .into_any_element(),
-            )
+            (id, tile.clone().into_any_element())
         }));
         let gap = rem * 0.75;
         let main_ix = self
@@ -339,9 +370,29 @@ impl MeetingView {
                 ),
             )
             .child(
-                chip()
-                    .child(crate::assets::icon(IconName::Users).size_4())
-                    .child(people.to_string()),
+                h_flex()
+                    .gap_2()
+                    .when(cx.has_global::<Ringer>(), |row| {
+                        row.child(
+                            CallButton::new(
+                                "ring-me",
+                                IconName::PhoneIncoming,
+                                if self.ringing {
+                                    "Lock your phone"
+                                } else {
+                                    "Ring me"
+                                },
+                            )
+                            .labeled()
+                            .disabled(self.ringing)
+                            .on_click(cx.listener(|this, _, _, cx| this.ring_me(cx))),
+                        )
+                    })
+                    .child(
+                        chip()
+                            .child(crate::assets::icon(IconName::Users).size_4())
+                            .child(people.to_string()),
+                    ),
             )
     }
 
