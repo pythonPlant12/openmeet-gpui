@@ -1,7 +1,7 @@
 //! The call screen: the stage of participant tiles, the top bar, and the call controls.
 
 mod controls;
-mod grid;
+mod layout;
 mod local;
 mod participant;
 mod remote;
@@ -42,6 +42,11 @@ pub struct MeetingView {
     remotes: Vec<Entity<RemoteTile>>,
     joined: usize,
     mic_muted: bool,
+    /// The person on stage in the speaker layout; `None` shows the grid. Pressing a tile pins it, pressing the
+    /// pinned tile returns to the grid, as on the web (`layoutAfterTileClick`).
+    pinned: Option<ParticipantId>,
+    /// The tile under a pointer press, which shrinks slightly so the press visibly lands.
+    pressed: Option<ParticipantId>,
     started_at: Instant,
     controls_visible: bool,
     last_activity: Instant,
@@ -62,6 +67,8 @@ impl MeetingView {
             remotes: Vec::new(),
             joined: 0,
             mic_muted: false,
+            pinned: None,
+            pressed: None,
             started_at: Instant::now(),
             controls_visible: true,
             last_activity: Instant::now(),
@@ -86,6 +93,22 @@ impl MeetingView {
         self.joined += 1;
         self.remotes.push(cx.new(|cx| RemoteTile::new(person, cx)));
         cx.notify();
+    }
+
+    fn toggle_pin(&mut self, id: ParticipantId, cx: &mut Context<Self>) {
+        self.pinned = if self.pinned == Some(id) {
+            None
+        } else {
+            Some(id)
+        };
+        cx.notify();
+    }
+
+    fn set_pressed(&mut self, pressed: Option<ParticipantId>, cx: &mut Context<Self>) {
+        if self.pressed != pressed {
+            self.pressed = pressed;
+            cx.notify();
+        }
     }
 
     fn toggle_mic(&mut self, cx: &mut Context<Self>) {
@@ -214,7 +237,14 @@ impl MeetingView {
                     .into_any_element(),
             )
         }));
-        let cells = grid::layout(area, tiles.len(), rem * 0.75);
+        let gap = rem * 0.75;
+        let main_ix = self
+            .pinned
+            .and_then(|pinned| tiles.iter().position(|(id, _)| *id == pinned));
+        let cells = match main_ix {
+            Some(main_ix) => layout::speaker(area, tiles.len(), main_ix, gap, rem * 7.5),
+            None => layout::grid(area, tiles.len(), gap),
+        };
 
         let mut stage = div().absolute().inset_0();
         for ((id, tile), cell) in tiles.into_iter().zip(cells) {
@@ -224,9 +254,36 @@ impl MeetingView {
                 .transition(motion::fade())
                 .sample(window, cx)
                 .progress;
-            let bounds = scale_about_center(bounds, 0.94 + 0.06 * entering);
+            let press = transition(
+                (("tile", id), "press"),
+                if self.pressed == Some(id) {
+                    1.0_f32
+                } else {
+                    0.0
+                },
+                motion::press(),
+                window,
+                cx,
+            );
+            let scale = (0.94 + 0.06 * entering) * (1.0 - 0.03 * press);
+            let bounds = scale_about_center(bounds, scale);
             stage = stage.child(
                 div()
+                    .id(("tile-press", id))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| this.set_pressed(Some(id), cx)),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.set_pressed(None, cx)),
+                    )
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.set_pressed(None, cx)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_pin(id, cx)))
                     .absolute()
                     .left(bounds.origin.x)
                     .top(bounds.origin.y)

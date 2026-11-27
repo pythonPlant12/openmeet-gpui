@@ -11,6 +11,8 @@ pub const LAYOUT: Duration = Duration::from_millis(320);
 pub const FADE: Duration = Duration::from_millis(200);
 /// The speaking border and ring change color (`transition-[border-color,box-shadow] duration-300`).
 pub const SPEAKING: Duration = Duration::from_millis(300);
+/// A pressed tile shrinks to 97% and springs back (`scale-[0.97] duration-100` in `ParticipantTile.vue`).
+pub const PRESS: Duration = Duration::from_millis(100);
 /// The call controls slide towards their edge while they hide (`.meeting-controls-enter-active`).
 pub const CONTROLS: Duration = Duration::from_millis(260);
 /// The controls slide this far, in rems, while they hide.
@@ -36,6 +38,10 @@ pub fn fade() -> Transition {
 
 pub fn speaking() -> Transition {
     Transition::new(SPEAKING).easing(ease_out())
+}
+
+pub fn press() -> Transition {
+    Transition::new(PRESS).easing(ease_out())
 }
 
 pub fn controls() -> Transition {

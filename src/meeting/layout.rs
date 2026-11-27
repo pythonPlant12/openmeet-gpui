@@ -1,4 +1,5 @@
-//! Places participant tiles on the stage, like the web client's grid view (`VideoGrid.vue`).
+//! Places participant tiles on the stage, like the web client's grid and speaker views (`VideoGrid.vue`,
+//! `lib/meeting-layout.ts`).
 
 use gpui_kit::{Bounds, Pixels, point, size};
 
@@ -9,7 +10,7 @@ const TILE_ASPECT: f32 = 16. / 9.;
 ///
 /// It picks the column count that gives the largest 16:9 tiles, then centers the grid in `area`. The last row is
 /// centered too, so an odd tile out sits in the middle, as it does on the web.
-pub fn layout(area: Bounds<Pixels>, count: usize, gap: Pixels) -> Vec<Bounds<Pixels>> {
+pub fn grid(area: Bounds<Pixels>, count: usize, gap: Pixels) -> Vec<Bounds<Pixels>> {
     if count == 0 || area.size.width <= Pixels::ZERO || area.size.height <= Pixels::ZERO {
         return Vec::new();
     }
@@ -49,6 +50,63 @@ pub fn layout(area: Bounds<Pixels>, count: usize, gap: Pixels) -> Vec<Bounds<Pix
         .collect()
 }
 
+/// Returns one cell per tile, in tile order, with the tile at `main_ix` on stage and everyone else in a strip
+/// along the bottom (the web's speaker layout, which pinning a tile selects).
+///
+/// The stage tile is the largest 16:9 box above the strip. Strip tiles are `strip_height` tall, and shrink when
+/// they would not fit side by side.
+pub fn speaker(
+    area: Bounds<Pixels>,
+    count: usize,
+    main_ix: usize,
+    gap: Pixels,
+    strip_height: Pixels,
+) -> Vec<Bounds<Pixels>> {
+    if count == 0 || main_ix >= count {
+        return grid(area, count, gap);
+    }
+    if count == 1 {
+        return grid(area, 1, gap);
+    }
+
+    let others = (count - 1) as f32;
+    let width = f32::from(area.size.width);
+    let gap_px = f32::from(gap);
+    let fit_height = (width - (others - 1.) * gap_px) / others / TILE_ASPECT;
+    let strip_height = f32::from(strip_height).min(fit_height).max(0.);
+    let strip_tile = size(
+        Pixels::from(strip_height * TILE_ASPECT),
+        Pixels::from(strip_height),
+    );
+    let strip_width = others * f32::from(strip_tile.width) + (others - 1.) * gap_px;
+    let strip_left = f32::from(area.origin.x) + (width - strip_width) / 2.;
+    let strip_top = f32::from(area.origin.y) + f32::from(area.size.height) - strip_height;
+
+    let stage = Bounds::new(
+        area.origin,
+        size(
+            area.size.width,
+            Pixels::from((strip_top - f32::from(area.origin.y) - gap_px).max(0.)),
+        ),
+    );
+    let main = grid(stage, 1, gap)[0];
+
+    let mut strip_ix = 0.;
+    (0..count)
+        .map(|ix| {
+            if ix == main_ix {
+                return main;
+            }
+            let left = strip_left + strip_ix * (f32::from(strip_tile.width) + gap_px);
+            strip_ix += 1.;
+            Bounds::new(
+                point(Pixels::from(left), Pixels::from(strip_top)),
+                strip_tile,
+            )
+        })
+        .collect()
+}
+
 /// The widest 16:9 tile that fits `count` tiles in `columns` columns.
 fn tile_width(area: Bounds<Pixels>, count: usize, columns: usize, gap: Pixels) -> f32 {
     let rows = count.div_ceil(columns) as f32;
@@ -70,12 +128,12 @@ mod tests {
 
     #[test]
     fn no_tiles_have_no_cells() {
-        assert!(layout(area(1280., 720.), 0, px(12.)).is_empty());
+        assert!(grid(area(1280., 720.), 0, px(12.)).is_empty());
     }
 
     #[test]
     fn one_tile_fills_the_limiting_side() {
-        let cells = layout(area(1600., 720.), 1, px(12.));
+        let cells = grid(area(1600., 720.), 1, px(12.));
         assert_eq!(cells.len(), 1);
         assert_eq!(cells[0].size.height, px(720.));
         assert_eq!(cells[0].size.width, px(1280.));
@@ -85,7 +143,7 @@ mod tests {
 
     #[test]
     fn a_wide_stage_puts_two_tiles_side_by_side() {
-        let cells = layout(area(1600., 600.), 2, px(12.));
+        let cells = grid(area(1600., 600.), 2, px(12.));
         assert_eq!(cells[0].origin.y, cells[1].origin.y);
         assert!(cells[0].origin.x < cells[1].origin.x);
     }
@@ -93,7 +151,7 @@ mod tests {
     #[test]
     fn the_odd_tile_out_is_centered_in_the_last_row() {
         let stage = area(1200., 800.);
-        let cells = layout(stage, 3, px(12.));
+        let cells = grid(stage, 3, px(12.));
         let last = cells[2];
         let center = f32::from(last.origin.x) + f32::from(last.size.width) / 2.;
         assert!(
@@ -103,10 +161,45 @@ mod tests {
     }
 
     #[test]
+    fn the_speaker_is_on_stage_above_the_strip() {
+        let stage = area(1280., 720.);
+        let cells = speaker(stage, 4, 2, px(12.), px(120.));
+        let main = cells[2];
+        for (ix, cell) in cells.iter().enumerate().filter(|(ix, _)| *ix != 2) {
+            assert_eq!(cell.size.height, px(120.), "strip tile {ix}");
+            assert!(
+                cell.origin.y >= main.bottom_right().y,
+                "strip tile {ix} sits below the stage"
+            );
+            assert!(!cell.intersects(&main));
+        }
+        assert!(main.size.width > cells[0].size.width * 3.);
+    }
+
+    #[test]
+    fn a_long_strip_shrinks_to_fit_the_width() {
+        let cells = speaker(area(800., 720.), 8, 0, px(12.), px(160.));
+        let right = cells[1..]
+            .iter()
+            .map(|cell| cell.bottom_right().x)
+            .fold(px(0.), |a, b| a.max(b));
+        assert!(right <= px(800.01));
+    }
+
+    #[test]
+    fn speaking_alone_is_the_grid() {
+        let stage = area(1280., 720.);
+        assert_eq!(
+            speaker(stage, 1, 0, px(12.), px(120.)),
+            grid(stage, 1, px(12.))
+        );
+    }
+
+    #[test]
     fn cells_stay_inside_the_area_and_never_overlap() {
         let stage = area(1280., 720.);
         for count in 1..=12 {
-            let cells = layout(stage, count, px(12.));
+            let cells = grid(stage, count, px(12.));
             assert_eq!(cells.len(), count);
             for (ix, cell) in cells.iter().enumerate() {
                 assert!(cell.origin.x >= px(-0.01) && cell.origin.y >= px(-0.01));
