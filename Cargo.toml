@@ -1,0 +1,36 @@
+[package]
+name = "openmeet-gpui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+async-channel = "2"
+gpui-kit = "0.11.0"
+
+# The camera hands CoreVideo buffers straight to GPUI's `surface()` element, so capture uses AVFoundation directly.
+# These versions must match the `objc2-core-video` that `gpui-pre` uses, or `CFRetained<CVPixelBuffer>` is a
+# different type on each side.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-av-foundation = "0.3.2"
+objc2-core-foundation = "0.3.2"
+objc2-core-media = "0.3.2"
+objc2-core-video = "0.3.2"
+objc2-foundation = "0.3"
+
+# Debug builds leave GPUI, layout, and text shaping unoptimized, which makes the UI much slower than release.
+# Optimizing only these framework crates keeps application code debuggable. Proc-macro crates stay out: they run
+# only inside the compiler.
+[profile.dev.package]
+gpui-pre = { opt-level = 3 }
+gpui-component = { opt-level = 3 }
+gpui-kit = { opt-level = 3 }
+gpui-kit-assets = { opt-level = 3 }
+gpui-pre-platform = { opt-level = 3 }
+rustybuzz = { opt-level = 3 }
+taffy = { opt-level = 3 }
+ttf-parser = { opt-level = 3 }
