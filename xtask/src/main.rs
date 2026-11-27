@@ -2,6 +2,7 @@
 //!
 //! - `cargo verify`: format check, Clippy with warnings as errors, and tests.
 //! - `cargo bundle [macos|windows|linux]`: installers for one OS, by default this one.
+//! - `cargo ios [--debug]`: build the iOS app, then install and launch it on the connected iPhone.
 
 use std::env;
 use std::ffi::OsString;
@@ -10,13 +11,17 @@ use std::process::{Command, ExitCode};
 
 use anyhow::{Context as _, Result, bail};
 
-const USAGE: &str = "usage: cargo xtask <verify | bundle [macos|windows|linux]>";
+const USAGE: &str = "usage: cargo xtask <verify | bundle [macos|windows|linux] | ios [--debug]>";
+
+/// The iOS app's bundle identifier, as set in `ios/app/project.yml`.
+const IOS_BUNDLE_ID: &str = "eu.openmeets.gpui";
 
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
     let result = match args.next().as_deref() {
         Some("verify") => verify(),
         Some("bundle") => bundle(args.next().as_deref()),
+        Some("ios") => ios(args.next().as_deref() == Some("--debug")),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -73,6 +78,122 @@ fn bundle(requested: Option<&str>) -> Result<()> {
         "Installers are in {}",
         root.join("target/release").display()
     );
+    Ok(())
+}
+
+/// Builds the iOS app with Xcode (which builds the Rust library first) and runs it on the connected iPhone.
+fn ios(debug: bool) -> Result<()> {
+    if !cfg!(target_os = "macos") {
+        bail!("the iOS app builds on macOS with Xcode");
+    }
+    let device = connected_iphone()?;
+    let app_dir = workspace_root().join("ios/app");
+    let configuration = if debug { "Debug" } else { "Release" };
+
+    run(Command::new("xcodegen")
+        .args(["generate", "--spec", "project.yml"])
+        .current_dir(&app_dir))
+    .context("XcodeGen is required: `brew install xcodegen`")?;
+
+    let mut build = Command::new("xcodebuild");
+    build
+        .args([
+            "-project",
+            "OpenMeetGPUI.xcodeproj",
+            "-scheme",
+            "OpenMeetGPUI",
+        ])
+        .args(["-configuration", configuration])
+        .args(["-destination", &format!("id={}", device.udid)])
+        .args([
+            "-derivedDataPath",
+            "build",
+            "-allowProvisioningUpdates",
+            "build",
+        ])
+        .current_dir(&app_dir);
+    if let Some(team) = env::var_os("IOS_DEVELOPMENT_TEAM") {
+        let mut setting = OsString::from("DEVELOPMENT_TEAM=");
+        setting.push(team);
+        build.arg(setting);
+    }
+    run(&mut build)?;
+
+    let app = app_dir.join(format!(
+        "build/Build/Products/{configuration}-iphoneos/OpenMeetGPUI.app"
+    ));
+    run(Command::new("xcrun")
+        .args([
+            "devicectl",
+            "device",
+            "install",
+            "app",
+            "--device",
+            &device.identifier,
+        ])
+        .arg(&app))?;
+    run(Command::new("xcrun").args([
+        "devicectl",
+        "device",
+        "process",
+        "launch",
+        "--terminate-existing",
+        "--device",
+        &device.identifier,
+        IOS_BUNDLE_ID,
+    ]))?;
+    println!("OpenMeet GPUI is running on {}", device.name);
+    Ok(())
+}
+
+struct Iphone {
+    /// CoreDevice's identifier, which `devicectl` takes.
+    identifier: String,
+    /// The hardware UDID, which `xcodebuild -destination` takes.
+    udid: String,
+    name: String,
+}
+
+/// The first paired iPhone that CoreDevice knows about.
+fn connected_iphone() -> Result<Iphone> {
+    let list = env::temp_dir().join("openmeet-gpui-devices.json");
+    run(Command::new("xcrun")
+        .args(["devicectl", "list", "devices", "--quiet", "--json-output"])
+        .arg(&list))?;
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&list)?)?;
+    let devices = json["result"]["devices"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    devices
+        .iter()
+        .find(|device| {
+            device["hardwareProperties"]["deviceType"] == "iPhone"
+                && device["connectionProperties"]["pairingState"] == "paired"
+        })
+        .and_then(|device| {
+            Some(Iphone {
+                identifier: device["identifier"].as_str()?.to_owned(),
+                udid: device["hardwareProperties"]["udid"].as_str()?.to_owned(),
+                name: device["deviceProperties"]["name"]
+                    .as_str()
+                    .unwrap_or("the iPhone")
+                    .to_owned(),
+            })
+        })
+        .context("no paired iPhone found: connect it, unlock it, and trust this Mac")
+}
+
+fn run(command: &mut Command) -> Result<()> {
+    let status = command.status().with_context(|| {
+        format!(
+            "could not start `{}`",
+            command.get_program().to_string_lossy()
+        )
+    })?;
+    if !status.success() {
+        bail!("`{}` failed", command.get_program().to_string_lossy());
+    }
     Ok(())
 }
 

@@ -1,0 +1,87 @@
+# XcodeGen spec for the iOS host. `cargo ios` generates the Xcode project from it, builds, installs, and launches.
+# Adapted from gpui-mobile's example (https://github.com/longbridge/gpui-mobile, example/ios/project.yml),
+# used under the Apache-2.0 license.
+name: OpenMeetGPUI
+options:
+  bundleIdPrefix: eu.openmeets
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    # The Apple Development team that signs device builds. Override with IOS_DEVELOPMENT_TEAM; see `cargo ios`.
+    DEVELOPMENT_TEAM: K2U5K84Z23
+
+targets:
+  OpenMeetGPUI:
+    type: application
+    platform: iOS
+    sources:
+      - path: OpenMeetApp.swift
+      - path: Assets.xcassets
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: eu.openmeets.gpui
+        PRODUCT_NAME: OpenMeetGPUI
+        INFOPLIST_FILE: Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: Bridging.h
+        CLANG_ENABLE_MODULES: YES
+        ENABLE_BITCODE: NO
+        # The Rust library is linked statically; Xcode's debug dylib loader cannot run it on a device.
+        ENABLE_DEBUG_DYLIB: NO
+        DEAD_CODE_STRIPPING: NO
+        ARCHS: arm64
+        ONLY_ACTIVE_ARCH: YES
+        RUST_TARGET_DIR: "$(PROJECT_DIR)/../target"
+        "RUST_LIB[sdk=iphoneos*]": "$(RUST_TARGET_DIR)/aarch64-apple-ios/$(RUST_PROFILE)/libopenmeet_gpui_ios.a"
+        "RUST_LIB[sdk=iphonesimulator*]": "$(RUST_TARGET_DIR)/aarch64-apple-ios-sim/$(RUST_PROFILE)/libopenmeet_gpui_ios.a"
+        # gpui-mobile's default packages link these system frameworks.
+        OTHER_LDFLAGS:
+          - "-force_load"
+          - "$(RUST_LIB)"
+          - "-lc++"
+          - "-ObjC"
+          - "-framework UIKit"
+          - "-framework Metal"
+          - "-framework MetalKit"
+          - "-framework QuartzCore"
+          - "-framework CoreGraphics"
+          - "-framework CoreText"
+          - "-framework CoreFoundation"
+          - "-framework Foundation"
+          - "-framework Security"
+          - "-framework SystemConfiguration"
+          - "-framework AudioToolbox"
+          - "-framework WebKit"
+          - "-framework CoreMedia"
+          - "-framework CoreVideo"
+          - "-framework AVFoundation"
+          - "-framework LocalAuthentication"
+          - "-framework Contacts"
+          - "-framework EventKit"
+          - "-framework StoreKit"
+          - "-framework CoreMotion"
+      configs:
+        Debug:
+          RUST_PROFILE: debug
+        Release:
+          RUST_PROFILE: release
+    preBuildScripts:
+      - name: Build Rust static library
+        basedOnDependencyAnalysis: false
+        shell: /bin/bash
+        script: |
+          set -euo pipefail
+          cd "${PROJECT_DIR}/.."
+          if [ "${PLATFORM_NAME}" = "iphonesimulator" ]; then TARGET=aarch64-apple-ios-sim; else TARGET=aarch64-apple-ios; fi
+          if [ "${CONFIGURATION}" = "Release" ]; then PROFILE_FLAG=--release; else PROFILE_FLAG=; fi
+          # Builds started from the Xcode app do not inherit the shell's PATH.
+          export PATH="${HOME}/.cargo/bin:${PATH}"
+          cargo build --target "${TARGET}" ${PROFILE_FLAG}

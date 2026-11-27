@@ -9202,6 +9202,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "cargo-packager",
+ "serde_json",
 ]
 
 [[package]]

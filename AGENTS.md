@@ -20,11 +20,23 @@ cargo bundle                  # installers for this OS into target/release/
 cargo bundle macos            # .app + .dmg      (needs macOS)
 cargo bundle windows          # NSIS .exe + MSI  (needs Windows with the MSVC toolchain)
 cargo bundle linux            # .deb + AppImage  (needs Linux with GPUI's system libraries)
+cargo ios                     # release build of the iOS app, installed and launched on the connected iPhone
+cargo ios --debug             # the same with a debug build
 ```
 
 Each installer builds on its own OS. GPUI links against the platform's graphics stack, so there is no cross build: build Windows and Linux installers on those systems or in CI. Packaging settings (product name, bundle ID, icons, macOS `Info.plist` and entitlements) are under `[package.metadata.packager]` in `Cargo.toml` and in `packaging/`.
 
 The first build compiles GPUI and takes several minutes. macOS needs version 15 or later and the Xcode Command Line Tools. The bundled app asks for camera access for itself (`eu.openmeets.gpui`), so the camera usage string in `packaging/macos/Info.plist` is required. `cargo dev` and `cargo start` run from a terminal, so macOS asks for camera access for the terminal app instead. Local bundles are ad-hoc signed; distribution needs a Developer ID signature and notarization.
+
+## iOS
+
+`ios/` is the iOS build. GPUI runs on iOS only through [gpui-mobile](https://github.com/longbridge/gpui-mobile), which is pinned to an older GPUI stack (GPUI Kit `ae6a3fd`, `gpui-pre 0.3.10`) than the desktop app (GPUI Kit `0.11.0`, `gpui-pre 0.3.14`). One Cargo build cannot hold two GPUI versions, so `ios/` is a separate Cargo workspace. Keep these rules:
+
+- The UI is shared, not copied. `ios/src/lib.rs` mounts the desktop crate's modules by `#[path]`. Put a platform difference in that shared source behind `cfg(target_os = "ios")`. Never fork a module into `ios/`.
+- Write shared UI against the APIs that both stacks have. `cargo verify` checks only the desktop stack, so after you change shared UI, also build it with `cd ios && cargo build --target aarch64-apple-ios`.
+- Known gaps on the mobile stack, with their `cfg(target_os = "ios")` fallbacks: there is no GPU-timed sprite animation (`TimedTransformation`), so the speaking pulse stays still and the glows animate through `with_animation` at 30 fps. There is no app asset source, so icons carry their SVG bytes (`assets::icon`, `assets::svg_asset`). There is no `surface()`, so the camera copies BGRA frames into `RenderImage`s.
+- The Swift host in `ios/app/` (from gpui-mobile's example, Apache-2.0) embeds GPUI's view controller inside the safe area and drives frames with a `CADisplayLink`. `ios/app/project.yml` is the source of truth; the generated `.xcodeproj` is not committed. To sign with a different Apple team, set `IOS_DEVELOPMENT_TEAM`.
+- gpui-mobile's iOS window is always opaque. A native `UIView` it inserts below GPUI, such as its camera preview, is not visible.
 
 ## Engineering approach
 
@@ -79,9 +91,9 @@ Measure before you add a cache or claim a win. Use a release build, the window a
 
 ## Video rendering
 
-- On macOS, the camera delivers `CVPixelBuffer`s in `kCVPixelFormatType_420YpCbCr8BiPlanarFullRange`, and the view paints them with `surface()`. The Metal renderer samples the buffer's planes directly: no CPU copy and no texture upload. GPUI asserts that format, so set it in the capture output's `videoSettings`. Do mirroring and scaling in the capture pipeline (`AVCaptureConnection`), not per frame on the CPU.
+- `src/camera/apple.rs` captures on macOS and iOS with one AVFoundation pipeline. On macOS, the camera delivers `CVPixelBuffer`s in `kCVPixelFormatType_420YpCbCr8BiPlanarFullRange`, and the view paints them with `surface()`. The Metal renderer samples the buffer's planes directly: no CPU copy and no texture upload. GPUI asserts that format, so set it in the capture output's `videoSettings`. Do mirroring and scaling in the capture pipeline (`AVCaptureConnection`), not per frame on the CPU.
 - `surface()` ignores corner radii and element opacity. Round the video with a corner mask painted over it (`canvas` + `PathBuilder`, filled with the color behind the tile). Fade video in with a "curtain": an overlay in the tile color whose opacity animates to zero.
-- The portable fallback is `img(Arc<RenderImage>)` with BGRA frames. Every new `RenderImage` takes space in the sprite atlas, so release the previous frame with `window.drop_image` (or `cx.drop_image`) when you replace it. A frame you do not release is a GPU memory leak.
+- The portable fallback, used on iOS, is `img(Arc<RenderImage>)` with BGRA frames. The capture queue does the copy, and the UI thread only swaps the frame in. Every new `RenderImage` takes space in the sprite atlas, so release the previous frame with `window.drop_image` (or `cx.drop_image`) when you replace it. A frame you do not release is a GPU memory leak.
 - Do not render video that nobody sees. A tile that is off screen or has its camera off releases its frame source, like `ParticipantTile.vue` does.
 
 ## Styling: Harbor parity

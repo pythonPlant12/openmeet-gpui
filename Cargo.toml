@@ -8,6 +8,8 @@ publish = false
 # `xtask` holds the project's build tasks; see `.cargo/config.toml` for the commands.
 [workspace]
 members = ["xtask"]
+# The iOS build resolves its own, older GPUI stack; see ios/Cargo.toml.
+exclude = ["ios"]
 
 [dependencies]
 anyhow = "1"

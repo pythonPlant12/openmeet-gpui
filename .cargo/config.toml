@@ -9,3 +9,5 @@ start = "run --package openmeet-gpui --release"
 verify = "xtask verify"
 # Installers for this OS, or for the OS named: `cargo bundle [macos|windows|linux]`.
 bundle = "xtask bundle"
+# Build the iOS app and run it on the connected iPhone: `cargo ios [--debug]`.
+ios = "xtask ios"
