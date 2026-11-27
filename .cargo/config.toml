@@ -1,0 +1,11 @@
+# Project commands. Long-running or multi-step tasks live in `xtask/`.
+[alias]
+xtask = "run --quiet --package xtask --"
+# Run the app from a debug build (GPUI's own crates are still optimized; see [profile.dev.package]).
+dev = "run --package openmeet-gpui"
+# Run the app from a release build, as the installers ship it.
+start = "run --package openmeet-gpui --release"
+# The CI gates: format check, Clippy with warnings as errors, and tests.
+verify = "xtask verify"
+# Installers for this OS, or for the OS named: `cargo bundle [macos|windows|linux]`.
+bundle = "xtask bundle"

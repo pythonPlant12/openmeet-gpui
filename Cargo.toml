@@ -2,7 +2,12 @@
 name = "openmeet-gpui"
 version = "0.1.0"
 edition = "2024"
+description = "OpenMeet native desktop client built with GPUI"
 publish = false
+
+# `xtask` holds the project's build tasks; see `.cargo/config.toml` for the commands.
+[workspace]
+members = ["xtask"]
 
 [dependencies]
 anyhow = "1"
@@ -34,3 +39,33 @@ gpui-pre-platform = { opt-level = 3 }
 rustybuzz = { opt-level = 3 }
 taffy = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
+
+# Release builds are what `cargo start` runs and what the installers ship.
+[profile.release]
+lto = "thin"
+strip = true
+
+# Installers, built by `cargo bundle` with cargo-packager (CrabNebula's fork of Tauri's bundler). Each format
+# builds on its own operating system: GPUI links against the platform's graphics stack, so there is no cross build.
+[package.metadata.packager]
+productName = "OpenMeet GPUI"
+# Distinct from the Tauri app (`eu.openmeets.desktop`), so both can be installed and keep their own permissions.
+identifier = "eu.openmeets.gpui"
+category = "Business"
+beforePackagingCommand = "cargo build --release"
+icons = [
+    "packaging/icons/32x32.png",
+    "packaging/icons/128x128.png",
+    "packaging/icons/128x128@2x.png",
+    "packaging/icons/icon.icns",
+    "packaging/icons/icon.ico",
+]
+
+[package.metadata.packager.macos]
+# GPUI Kit supports macOS 15 and later.
+minimumSystemVersion = "15.0"
+infoPlistPath = "packaging/macos/Info.plist"
+entitlements = "packaging/macos/Entitlements.plist"
+
+[package.metadata.packager.nsis]
+installMode = "currentUser"

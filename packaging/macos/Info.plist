@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- macOS terminates an app that opens the camera or microphone without these strings. -->
+  <key>NSCameraUsageDescription</key>
+  <string>OpenMeet uses your camera to share video in meetings.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>OpenMeet uses your microphone to share audio in meetings.</string>
+</dict>
+</plist>

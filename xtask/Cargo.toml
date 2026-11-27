@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+# Embedded instead of installed with `cargo install`, so Cargo.lock pins the bundler like any other dependency.
+cargo-packager = "0.11.8"

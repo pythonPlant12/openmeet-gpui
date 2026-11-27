@@ -10,15 +10,21 @@ Status: proof of concept. The meeting stage, its controls, and the local camera 
 
 ## Commands
 
+Project commands are Cargo aliases in `.cargo/config.toml`. Multi-step tasks live in `xtask/`, which embeds the installer builder ([cargo-packager](https://github.com/crabnebula-dev/cargo-packager), CrabNebula's fork of Tauri's bundler) so `Cargo.lock` pins it. Nothing needs a global install.
+
 ```sh
-cargo run                    # debug build; framework crates are optimized by [profile.dev.package]
-cargo run --release          # use this build for every performance claim
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo dev                     # run from a debug build; GPUI's crates are still optimized ([profile.dev.package])
+cargo start                   # run from a release build: use it for every performance claim
+cargo verify                  # the gates: fmt check, clippy -D warnings on the workspace, tests
+cargo bundle                  # installers for this OS into target/release/
+cargo bundle macos            # .app + .dmg      (needs macOS)
+cargo bundle windows          # NSIS .exe + MSI  (needs Windows with the MSVC toolchain)
+cargo bundle linux            # .deb + AppImage  (needs Linux with GPUI's system libraries)
 ```
 
-The first build compiles GPUI and takes several minutes. Run on macOS 15 or later with the Xcode Command Line Tools. Run from a terminal: macOS asks for camera access for the terminal app the first time.
+Each installer builds on its own OS. GPUI links against the platform's graphics stack, so there is no cross build: build Windows and Linux installers on those systems or in CI. Packaging settings (product name, bundle ID, icons, macOS `Info.plist` and entitlements) are under `[package.metadata.packager]` in `Cargo.toml` and in `packaging/`.
+
+The first build compiles GPUI and takes several minutes. macOS needs version 15 or later and the Xcode Command Line Tools. The bundled app asks for camera access for itself (`eu.openmeets.gpui`), so the camera usage string in `packaging/macos/Info.plist` is required. `cargo dev` and `cargo start` run from a terminal, so macOS asks for camera access for the terminal app instead. Local bundles are ad-hoc signed; distribution needs a Developer ID signature and notarization.
 
 ## Engineering approach
 
@@ -28,7 +34,7 @@ Work like a senior engineer on a framework that changes quickly:
 - **Compose before you build.** Use a GPUI Kit component (`Button`, `Avatar`, `Icon`, `Tooltip`, `Badge`, `Popover`, `DropdownMenu`, ...) before you write a custom `div`. A component brings focus, keyboard, disabled state, and accessibility. Extend the component's API instead of restyling its descendants.
 - **Make the smallest change that fixes the root cause.** Keep changes focused. Report unrelated problems instead of fixing them silently.
 - **Before you finish a change, name:** the owner of the behavior and of the presentation; the retained identity and its lifecycle; the pointer, keyboard, and focus contract; the layout and overflow owner; the theme tokens and any exceptions; and the test that fails if the behavior regresses.
-- A change is complete when `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` pass, and you have checked the behavior in the running app.
+- A change is complete when `cargo verify` passes and you have checked the behavior in the running app.
 
 ## Rendering model: immediate mode or retained mode
 
